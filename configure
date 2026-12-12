@@ -35,6 +35,7 @@ done
 
 printf 'checking host system type... '
 test -n "$host" || host=$($CC -dumpmachine 2>/dev/null) || fail "could not determine host"
+case "$host" in arm64-apple-*) host=aarch64-${host#arm64-} ;; esac
 printf '%s\n' "$host"
 
 printf 'checking target system type... '

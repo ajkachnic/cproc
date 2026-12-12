@@ -53,6 +53,7 @@ struct input {
 
 static struct {
 	bool nostdlib;
+	bool mercury;
 	bool verbose;
 } flags;
 static struct stageinfo stages[] = {
@@ -248,7 +249,7 @@ buildobj(struct input *input, char *output)
 	} else if (input->stages & 1<<CODEGEN) {
 		output = changeext(input->name, "s");
 	} else if (input->stages & 1<<COMPILE) {
-		output = changeext(input->name, "qbe");
+		output = changeext(input->name, flags.mercury ? "ir" : "qbe");
 	}
 	if (strcmp(input->name, "-") == 0)
 		input->name = NULL;
@@ -347,18 +348,19 @@ static char *
 compilecommand(char *arg)
 {
 	char self[PATH_MAX], *cmd;
-	size_t n;
+	const char *suffix = flags.mercury ? "-mercury" : "-qbe";
+	size_t n, limit = sizeof(self) - strlen(suffix) - 1;
 
-	n = readlink("/proc/self/exe", self, sizeof(self) - 5);
+	n = readlink("/proc/self/exe", self, limit);
 	if (n == -1) {
 		n = strlen(arg);
-		if (n > sizeof(self) - 5)
+		if (n > limit)
 			fatal("argv[0] is too large");
 		memcpy(self, arg, n);
-	} else if (n == sizeof(self) - 5) {
+	} else if (n == limit) {
 		fatal("target of /proc/self/exe is too large");
 	}
-	strcpy(self + n, "-qbe");
+	strcpy(self + n, suffix);
 	cmd = strdup(self);
 	if (!cmd)
 		fatal("strdup:");
@@ -376,7 +378,7 @@ main(int argc, char *argv[])
 {
 	enum stage last = LINK;
 	enum filetype filetype = 0;
-	char *arg, *end, *output = NULL, *arch, *qbearch;
+	char *self = argv[0], *arg, *end, *output = NULL, *arch, *qbearch;
 	struct array inputs = {0}, *cmd;
 	struct input *input;
 	size_t i;
@@ -384,7 +386,6 @@ main(int argc, char *argv[])
 	argv0 = progname(argv[0], "cproc");
 
 	arrayaddbuf(&stages[PREPROCESS].cmd, preprocesscmd, sizeof(preprocesscmd));
-	arrayaddptr(&stages[COMPILE].cmd, compilecommand(argv[0]));
 	arrayaddbuf(&stages[CODEGEN].cmd, codegencmd, sizeof(codegencmd));
 	arrayaddbuf(&stages[ASSEMBLE].cmd, assemblecmd, sizeof(assemblecmd));
 	arrayaddbuf(&stages[LINK].cmd, linkcmd, sizeof(linkcmd));
@@ -404,8 +405,6 @@ main(int argc, char *argv[])
 	} else {
 		fatal("unsupported target '%s'", target);
 	}
-	arrayaddptr(&stages[COMPILE].cmd, "-t");
-	arrayaddptr(&stages[COMPILE].cmd, arch);
 	arrayaddptr(&stages[CODEGEN].cmd, "-t");
 	arrayaddptr(&stages[CODEGEN].cmd, qbearch);
 
@@ -446,7 +445,8 @@ ignore:
 			arrayaddptr(&stages[PREPROCESS].cmd, arg);
 		} else if (strcmp(arg, "-static") == 0) {
 			arrayaddptr(&stages[LINK].cmd, arg);
-		} else if (strcmp(arg, "-emit-qbe") == 0) {
+		} else if (strcmp(arg, "-emit-qbe") == 0 || strcmp(arg, "-emit-mercury") == 0) {
+			flags.mercury = strcmp(arg, "-emit-mercury") == 0;
 			if (last > COMPILE)
 				last = COMPILE;
 		} else if (strcmp(arg, "-include") == 0 || strcmp(arg, "-idirafter") == 0 || strcmp(arg, "-isystem") == 0 || strcmp(arg, "-iquote") == 0) {
@@ -581,6 +581,9 @@ ignore:
 		}
 	}
 
+	arrayaddptr(&stages[COMPILE].cmd, compilecommand(self));
+	arrayaddptr(&stages[COMPILE].cmd, "-t");
+	arrayaddptr(&stages[COMPILE].cmd, arch);
 	for (i = 0; i < countof(stages); ++i)
 		stages[i].cmdbase = stages[i].cmd.len;
 	if (inputs.len == 0)

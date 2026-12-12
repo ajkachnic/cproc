@@ -1,0 +1,256 @@
+#define explicitwidth 1
+#include "lower.inc"
+
+static const char *
+classname(int c)
+{
+	switch (c) {
+	case 'w': return "i32";
+	case 'l': return "i64";
+	case 's': return "f32";
+	case 'd': return "f64";
+	default: fatal("mercury: invalid scalar class");
+	}
+}
+
+static const char *
+retname(struct type *t)
+{
+	if (t->size == 1)
+		return t->u.arith.issigned ? "i8" : "u8";
+	if (t->size == 2)
+		return t->u.arith.issigned ? "i16" : "u16";
+	return classname(qbetype(t).base);
+}
+
+static void
+emittype(struct type *t)
+{
+	if (t->kind == TYPESTRUCT || t->kind == TYPEUNION)
+		fatal("mercury: aggregate arguments and returns are unsupported");
+}
+
+void
+emitdata(struct decl *d, struct init *init)
+{
+	fatal("mercury: static data and string literals are unsupported");
+}
+
+static void
+emitfuncname(struct value *v, char *name)
+{
+	fatal("mercury: __func__ requires static data");
+}
+
+static void
+symbol(struct value *v)
+{
+	if ((v->kind & ~VALUE_EXTERN) != VALUE_GLOBAL || v->id)
+		fatal("mercury: unsupported symbol");
+	printf("&%s", v->u.name);
+}
+
+static void
+operand(struct value *v)
+{
+	switch (v->kind) {
+	case VALUE_TEMP: printf("%%v%u", v->id); break;
+	case VALUE_INTCONST: printf("%lld", (long long)v->u.i); break;
+	case VALUE_FLTCONST: printf("f32:%.9g", (double)(float)v->u.f); break;
+	case VALUE_DBLCONST: printf("f64:%.17g", v->u.f); break;
+	default: fatal("mercury: symbol addresses are unsupported");
+	}
+}
+
+static void
+typed(struct value *v, int c)
+{
+	operand(v);
+	printf(": %s", classname(c));
+}
+
+/* Mercury has no byte or halfword register class. Normalize the low
+   bits in a word, then widen that word if the destination is a long. */
+static void
+narrow(struct inst *i)
+{
+	unsigned id = i->res.id;
+	int shift = i->kind == IEXTSB || i->kind == IEXTUB ? 24 : 16;
+	bool sign = i->kind == IEXTSB || i->kind == IEXTSH;
+
+	printf("    %%left%u: i32 = shl.i32 ", id);
+	operand(i->arg[0]);
+	printf(", %d\n    ", shift);
+	if (i->class == 'l')
+		printf("%%word%u", id);
+	else
+		operand(&i->res);
+	printf(": i32 = %s.i32 %%left%u, %d\n", sign ? "sar" : "shr", id, shift);
+	if (i->class == 'l')
+		printf("    %%v%u: i64 = %sext.i32 %%word%u to i64\n", id, sign ? "s" : "z", id);
+}
+
+static struct inst **
+emitinst(struct inst **it, struct inst **end)
+{
+	static const char *const mem[] = {
+		[ISTORED] = "f64", [ISTORES] = "f32", [ISTOREL] = "i64",
+		[ISTOREW] = "i32", [ISTOREH] = "i16", [ISTOREB] = "i8",
+		[ILOADD] = "f64", [ILOADS] = "f32", [ILOADL] = "i64",
+		[ILOADW] = "i32", [ILOADSH] = "i16.sign", [ILOADUH] = "i16.zero",
+		[ILOADSB] = "i8.sign", [ILOADUB] = "i8.zero",
+	};
+	static const char *const conv[] = {
+		[IEXTSW] = "sext.i32", [IEXTUW] = "zext.i32", [ITRUNCW] = "trunc.i64",
+		[IEXTS] = "fconv.f32", [ITRUNCD] = "fconv.f64",
+		[ISTOSI] = "fptosi.f32", [ISTOUI] = "fptoui.f32",
+		[IDTOSI] = "fptosi.f64", [IDTOUI] = "fptoui.f64",
+		[ISWTOF] = "sitofp.i32", [IUWTOF] = "uitofp.i32",
+		[ISLTOF] = "sitofp.i64", [IULTOF] = "uitofp.i64",
+	};
+	static const char *const icmp[] = {"eq","ne","le","lt","ge","gt","ule","ult","uge","ugt"};
+	static const char *const fcmp[] = {"eq","ne","le","lt","ge","gt","ordered","unordered"};
+	struct inst *i = *it++, *arg;
+	struct value *a = i->arg[0], *b = i->arg[1];
+	enum instkind op = i->kind;
+	const char *type = i->class ? classname(i->class) : NULL;
+	bool first = true;
+
+	if (op >= IEXTSH && op <= IEXTUB) {
+		narrow(i);
+		return it;
+	}
+	fputs("    ", stdout);
+	if (i->res.kind) {
+		typed(&i->res, i->class);
+		fputs(" = ", stdout);
+	}
+	if (op == ICALL) {
+		if (i->calltype->u.func.isvararg)
+			fatal("mercury: variadic calls are unsupported");
+		fputs("call ", stdout);
+		if ((a->kind & ~(VALUE_EXTERN | VALUE_THREAD | VALUE_QUOTE)) == VALUE_GLOBAL)
+			symbol(a);
+		else
+			operand(a);
+		putchar('(');
+		while (it != end && (*it)->kind == IARG) {
+			arg = *it++;
+			if (!first)
+				fputs(", ", stdout);
+			typed(arg->arg[0], arg->class);
+			first = false;
+		}
+		putchar(')');
+		if (type)
+			printf(" -> %s", retname(i->calltype->base));
+	} else if (op >= IALLOC4 && op <= IALLOC16) {
+		if (a->kind != VALUE_INTCONST)
+			fatal("mercury: dynamic alloca is unsupported");
+		printf("alloca %llu, %d", a->u.i, op == IALLOC4 ? 4 : op == IALLOC8 ? 8 : 16);
+	} else if (op >= ISTORED && op <= ISTOREB) {
+		printf("store.%s ", mem[op]);
+		operand(b);
+		fputs(", ", stdout);
+		operand(a);
+	} else if (op >= ILOADD && op <= ILOADUB) {
+		printf("load.%s.%s ", mem[op], type);
+		operand(a);
+	} else if (op < countof(conv) && conv[op]) {
+		printf("%s ", conv[op]);
+		operand(a);
+		printf(" to %s", type);
+	} else {
+		/* ops.h groups comparisons by operand class in predicate order. */
+		if (op >= ICEQW && op <= ICUGTL)
+			printf("cmp.%s.%s ", icmp[(op - ICEQW) % countof(icmp)], op < ICEQL ? "i32" : "i64");
+		else if (op >= ICEQS && op <= ICUOD)
+			printf("cmp.%s.%s ", fcmp[(op - ICEQS) % countof(fcmp)], op < ICEQD ? "f32" : "f64");
+		else if (op >= IADD && op <= ISHL)
+			printf("%s.%s ", instname[op], type);
+		else
+			fatal("mercury: unsupported instruction %d", op);
+		operand(a);
+		if (b) {
+			fputs(", ", stdout);
+			operand(b);
+		}
+	}
+	putchar('\n');
+	return it;
+}
+
+static void
+edge(struct block *from, struct block *to)
+{
+	printf("@b%u(", to->label.id);
+	if (to->phi.res.kind) {
+		assert(from == to->phi.blk[0] || from == to->phi.blk[1]);
+		operand(to->phi.val[from != to->phi.blk[0]]);
+	}
+	putchar(')');
+}
+
+void
+emitfunc(struct func *f, bool global)
+{
+	struct block *b;
+	struct decl *p;
+	struct value *v;
+	struct inst **it, **end;
+
+	if (f->type->u.func.isvararg)
+		fatal("mercury: variadic functions are unsupported");
+	if (f->end->jump.kind == JUMP_NONE)
+		funcret(f, !strcmp(f->name, "main") && f->type->base == &typeint ? mkintconst(0) : NULL);
+	fputs("func ", stdout);
+	symbol(f->decl->value);
+	putchar('(');
+	for (p = f->type->u.func.params, v = f->paramtemps; p; p = p->next, ++v) {
+		if (p != f->type->u.func.params)
+			fputs(", ", stdout);
+		typed(v, qbetype(p->type).base);
+	}
+	puts(") {");
+	for (b = f->start; b; b = b->next) {
+		printf("  @b%u(", b->label.id);
+		if (b->phi.res.kind)
+			typed(&b->phi.res, b->phi.class);
+		puts("):");
+		if (b->insts.len) {
+			it = b->insts.val;
+			end = it + b->insts.len / sizeof(*it);
+			while (it != end)
+				it = emitinst(it, end);
+		}
+		v = b->jump.arg;
+		switch (b->jump.kind) {
+		case JUMP_NONE:
+		case JUMP_JMP:
+			fputs("    goto ", stdout);
+			edge(b, b->jump.kind == JUMP_NONE ? b->next : b->jump.blk[0]);
+			break;
+		case JUMP_JNZ:
+			fputs("    goto ", stdout);
+			operand(v);
+			fputs(" { 0 -> ", stdout);
+			edge(b, b->jump.blk[1]);
+			fputs(" 1 -> ", stdout);
+			edge(b, b->jump.blk[0]);
+			fputs(" }", stdout);
+			break;
+		case JUMP_RET:
+			fputs("    return", stdout);
+			if (v) {
+				putchar(' ');
+				operand(v);
+				printf(": %s", retname(f->type->base));
+			}
+			break;
+		case JUMP_HLT:
+			fatal("mercury: unreachable terminator is unsupported");
+		}
+		putchar('\n');
+	}
+	puts("}");
+}

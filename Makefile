@@ -3,13 +3,12 @@
 PREFIX=/usr/local
 BINDIR=$(PREFIX)/bin
 MANDIR=$(PREFIX)/share/man
-BACKEND=qbe
 
 objdir=.
 -include config.mk
 
 .PHONY: all
-all: $(objdir)/cproc $(objdir)/cproc-qbe
+all: $(objdir)/cproc $(objdir)/cproc-qbe $(objdir)/cproc-mercury
 
 DRIVER_SRC=\
 	driver.c\
@@ -39,16 +38,18 @@ SRC=\
 	tree.c\
 	type.c\
 	utf.c\
-	util.c\
-	$(BACKEND).c
+	util.c
 OBJ=$(SRC:%.c=$(objdir)/%.o)
 HDR=\
 	cc.h\
 	tokens.h\
 	util.h
 
-$(objdir)/cproc-qbe: $(OBJ)
-	$(CC) $(LDFLAGS) -o $@ $(OBJ)
+$(objdir)/cproc-qbe: $(OBJ) $(objdir)/qbe.o
+	$(CC) $(LDFLAGS) -o $@ $(OBJ) $(objdir)/qbe.o
+
+$(objdir)/cproc-mercury: $(OBJ) $(objdir)/mercury.o
+	$(CC) $(LDFLAGS) -o $@ $(OBJ) $(objdir)/mercury.o
 
 $(objdir)/attr.o    : attr.c    $(HDR)          $(stagedeps) ; $(CC) $(CFLAGS) -c -o $@ attr.c
 $(objdir)/decl.o    : decl.c    $(HDR)          $(stagedeps) ; $(CC) $(CFLAGS) -c -o $@ decl.c
@@ -59,7 +60,8 @@ $(objdir)/init.o    : init.c    $(HDR)          $(stagedeps) ; $(CC) $(CFLAGS) -
 $(objdir)/main.o    : main.c    $(HDR) arg.h    $(stagedeps) ; $(CC) $(CFLAGS) -c -o $@ main.c
 $(objdir)/map.o     : map.c     util.h          $(stagedeps) ; $(CC) $(CFLAGS) -c -o $@ map.c
 $(objdir)/pp.o      : pp.c      $(HDR)          $(stagedeps) ; $(CC) $(CFLAGS) -c -o $@ pp.c
-$(objdir)/qbe.o     : qbe.c     $(HDR) ops.h    $(stagedeps) ; $(CC) $(CFLAGS) -c -o $@ qbe.c
+$(objdir)/qbe.o     : qbe.c lower.inc $(HDR) ops.h    $(stagedeps) ; $(CC) $(CFLAGS) -c -o $@ qbe.c
+$(objdir)/mercury.o : mercury.c lower.inc $(HDR) ops.h $(stagedeps) ; $(CC) $(CFLAGS) -c -o $@ mercury.c
 $(objdir)/scan.o    : scan.c    $(HDR)          $(stagedeps) ; $(CC) $(CFLAGS) -c -o $@ scan.c
 $(objdir)/scope.o   : scope.c   $(HDR)          $(stagedeps) ; $(CC) $(CFLAGS) -c -o $@ scope.c
 $(objdir)/stmt.o    : stmt.c    $(HDR)          $(stagedeps) ; $(CC) $(CFLAGS) -c -o $@ stmt.c
@@ -100,10 +102,10 @@ check-stage2: all
 .PHONY: install
 install: all
 	mkdir -p $(DESTDIR)$(BINDIR)
-	cp $(objdir)/cproc $(objdir)/cproc-qbe $(DESTDIR)$(BINDIR)
+	cp $(objdir)/cproc $(objdir)/cproc-qbe $(objdir)/cproc-mercury $(DESTDIR)$(BINDIR)
 	mkdir -p $(DESTDIR)$(MANDIR)/man1
 	cp cproc.1 $(DESTDIR)$(MANDIR)/man1
 
 .PHONY: clean
 clean:
-	rm -rf cproc $(DRIVER_OBJ) cproc-qbe $(OBJ) stage2 stage3
+	rm -rf cproc $(DRIVER_OBJ) cproc-qbe cproc-mercury qbe.o mercury.o $(OBJ) stage2 stage3

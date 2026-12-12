@@ -66,11 +66,13 @@ Or, if
 is used, the output file is determined by replacing the source file
 extension with
 .Pa .o .
-Or, if
+With
 .Fl E
-or
-.Fl emit-qbe
-is used, the output is written to standard output.
+the output is written to standard output.
+.It Fl emit-mercury
+Stop after compilation and emit Mercury IR to a .ir file.
+.It Fl emit-qbe
+Stop after compilation and emit QBE IR to a .qbe file.
 .It Fl s
 Strip the symbol table from the generated executable.
 .It Fl U Ar macro
