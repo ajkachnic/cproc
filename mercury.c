@@ -69,27 +69,6 @@ typed(struct value *v, int c)
 	printf(": %s", classname(c));
 }
 
-/* Mercury has no byte or halfword register class. Normalize the low
-   bits in a word, then widen that word if the destination is a long. */
-static void
-narrow(struct inst *i)
-{
-	unsigned id = i->res.id;
-	int shift = i->kind == IEXTSB || i->kind == IEXTUB ? 24 : 16;
-	bool sign = i->kind == IEXTSB || i->kind == IEXTSH;
-
-	printf("    %%left%u: i32 = shl.i32 ", id);
-	operand(i->arg[0]);
-	printf(", %d\n    ", shift);
-	if (i->class == 'l')
-		printf("%%word%u", id);
-	else
-		operand(&i->res);
-	printf(": i32 = %s.i32 %%left%u, %d\n", sign ? "sar" : "shr", id, shift);
-	if (i->class == 'l')
-		printf("    %%v%u: i64 = %sext.i32 %%word%u to i64\n", id, sign ? "s" : "z", id);
-}
-
 static struct inst **
 emitinst(struct inst **it, struct inst **end)
 {
@@ -101,6 +80,8 @@ emitinst(struct inst **it, struct inst **end)
 		[ILOADSB] = "i8.sign", [ILOADUB] = "i8.zero",
 	};
 	static const char *const conv[] = {
+		[IEXTSB] = "sext.i8", [IEXTUB] = "zext.i8",
+		[IEXTSH] = "sext.i16", [IEXTUH] = "zext.i16",
 		[IEXTSW] = "sext.i32", [IEXTUW] = "zext.i32", [ITRUNCW] = "trunc.i64",
 		[IEXTS] = "fconv.f32", [ITRUNCD] = "fconv.f64",
 		[ISTOSI] = "fptosi.f32", [ISTOUI] = "fptoui.f32",
@@ -116,10 +97,6 @@ emitinst(struct inst **it, struct inst **end)
 	const char *type = i->class ? classname(i->class) : NULL;
 	bool first = true;
 
-	if (op >= IEXTSH && op <= IEXTUB) {
-		narrow(i);
-		return it;
-	}
 	fputs("    ", stdout);
 	if (i->res.kind) {
 		typed(&i->res, i->class);
