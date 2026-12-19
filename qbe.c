@@ -276,6 +276,10 @@ dataitem(struct expr *expr, unsigned long long size)
 	size_t i, w;
 	unsigned c;
 
+	if (size) {
+		struct type *t = expr->type;
+		printf("%c ", qbetype(t->kind == TYPEARRAY ? t->base : t).data);
+	}
 	switch (expr->kind) {
 	case EXPRUNARY:
 		if (expr->op != TBAND)
@@ -330,83 +334,24 @@ dataitem(struct expr *expr, unsigned long long size)
 	}
 }
 
-void
-emitdata(struct decl *d, struct init *init)
+static void
+dataheader(struct decl *d)
 {
-	struct init *cur;
-	struct type *t;
-	unsigned long long offset = 0, start, end, bits = 0;
-	size_t i;
-	int align;
-
-	align = d->u.obj.align;
-	for (cur = init; cur; cur = cur->next)
-		cur->expr = eval(cur->expr);
 	if (d->u.obj.storage == SDTHREAD)
 		fputs("thread ", stdout);
 	if (d->linkage == LINKEXTERN)
 		fputs("export ", stdout);
 	fputs("data ", stdout);
 	emitname(d->value);
-	printf(" = align %d { ", align);
+	printf(" = align %d { ", d->u.obj.align);
+}
 
-	while (init) {
-		cur = init;
-		while ((init = init->next) && init->start * 8 + init->bits.before < cur->end * 8 - cur->bits.after) {
-			/*
-			XXX: Currently, if multiple union members are
-			initialized, these assertions may not hold.
-			(https://todo.sr.ht/~mcf/cproc/38)
-			*/
-			assert(cur->expr->kind == EXPRSTRING);
-			assert(init->expr->kind == EXPRCONST);
-			i = (init->start - cur->start) / cur->expr->type->base->size;
-			switch (cur->expr->type->base->size) {
-			case 1: ((unsigned char *)cur->expr->u.string.data)[i]  = init->expr->u.constant.u; break;
-			case 2: ((uint_least16_t *)cur->expr->u.string.data)[i] = init->expr->u.constant.u; break;
-			case 4: ((uint_least32_t *)cur->expr->u.string.data)[i] = init->expr->u.constant.u; break;
-			}
-		}
-		start = cur->start + cur->bits.before / 8;
-		end = cur->end - (cur->bits.after + 7) / 8;
-		if (offset < start && bits) {
-			printf("b %u, ", (unsigned)bits);  /* unfinished byte from previous bit-field */
-			++offset;
-			bits = 0;
-		}
-		if (offset < start)
-			printf("z %llu, ", start - offset);
-		if (cur->bits.before || cur->bits.after) {
-			/* little-endian target specific */
-			assert(cur->expr->type->prop & PROPINT);
-			assert(cur->expr->kind == EXPRCONST);
-			bits |= cur->expr->u.constant.u << cur->bits.before % 8;
-			for (offset = start; offset < end; ++offset, bits >>= 8)
-				printf("b %u, ", (unsigned)bits & 0xff);
-			/*
-			clear the upper `after` bits in the last byte,
-			or all bits when `after` is 0 (we ended on a
-			byte boundary).
-			*/
-			bits &= 0x7f >> (cur->bits.after + 7) % 8;
-		} else {
-			t = cur->expr->type;
-			if (t->kind == TYPEARRAY)
-				t = t->base;
-			printf("%c ", qbetype(t).data);
-			dataitem(cur->expr, cur->end - cur->start);
-			fputs(", ", stdout);
-		}
-		offset = end;
-	}
-	if (bits) {
-		printf("b %u, ", (unsigned)bits);
-		++offset;
-	}
-	assert(offset <= d->type->size);
-	if (offset < d->type->size)
-		printf("z %llu ", d->type->size - offset);
-	puts("}");
+#include "data.inc"
+
+void
+emitdata(struct decl *d, struct init *init)
+{
+	emitlayout(d, init, "b", "z");
 }
 
 static void

@@ -30,35 +30,118 @@ emittype(struct type *t)
 		fatal("mercury: aggregate arguments and returns are unsupported");
 }
 
+static void
+symbol(struct value *v)
+{
+	if ((v->kind & ~VALUE_EXTERN) != VALUE_GLOBAL)
+		fatal("mercury: unsupported symbol");
+	printf("&%s", v->u.name);
+	if (v->id)
+		printf(".%u", v->id);
+}
+
+static void
+dataheader(struct decl *d)
+{
+	struct type *t = d->type;
+	enum typequal qual = d->qual;
+
+	if (d->linkage == LINKEXTERN)
+		fputs("export ", stdout);
+	for (; t->kind == TYPEARRAY; t = t->base)
+		qual |= t->qual;
+	if (qual & QUALCONST)
+		fputs("readonly ", stdout);
+	fputs("data ", stdout);
+	symbol(d->value);
+	printf(" = align %d { ", d->u.obj.align);
+}
+
+static void
+bytes(const void *data, size_t n)
+{
+	const unsigned char *p = data;
+
+	fputs("bytes ", stdout);
+	for (; n; --n)
+		printf("%02x", *p++);
+}
+
+static void
+dataitem(struct expr *e, unsigned long long size)
+{
+	struct decl *d;
+	size_t n;
+	float f;
+
+	switch (e->kind) {
+	case EXPRBINARY:
+		if (e->op != TADD || e->u.binary.l->kind != EXPRUNARY || e->u.binary.r->kind != EXPRCONST)
+			error(&tok.loc, "initializer is not a constant expression");
+		dataitem(e->u.binary.l, size);
+		printf(" + %lld", (long long)e->u.binary.r->u.constant.u);
+		break;
+	case EXPRUNARY:
+		if (e->op != TBAND || e->base->kind != EXPRIDENT || size != 8)
+			error(&tok.loc, "invalid address initializer");
+		d = e->base->u.ident.decl;
+		if (d->kind == DECLOBJECT && d->u.obj.storage != SDSTATIC)
+			error(&tok.loc, "initializer is not a constant expression");
+		fputs("addr ", stdout);
+		symbol(d->value);
+		break;
+	case EXPRCONST:
+		if (size > 8)
+			fatal("mercury: unsupported initializer size");
+		if (!(e->type->prop & PROPFLOAT))
+			bytes(&e->u.constant.u, size);
+		else if (size == 4) {
+			f = e->u.constant.f;
+			bytes(&f, sizeof f);
+		} else
+			bytes(&e->u.constant.f, size);
+		break;
+	case EXPRSTRING:
+		n = e->u.string.size * e->type->base->size;
+		if (n > size)
+			n = size;
+		bytes(e->u.string.data, n);
+		if (n < size)
+			printf(", zero %llu", size - n);
+		break;
+	default:
+		error(&tok.loc, "initializer is not a constant expression");
+	}
+}
+
+#include "data.inc"
+
 void
 emitdata(struct decl *d, struct init *init)
 {
-	fatal("mercury: static data and string literals are unsupported");
+	emitlayout(d, init, "i8", "zero");
 }
 
 static void
 emitfuncname(struct value *v, char *name)
 {
-	fatal("mercury: __func__ requires static data");
-}
-
-static void
-symbol(struct value *v)
-{
-	if ((v->kind & ~VALUE_EXTERN) != VALUE_GLOBAL || v->id)
-		fatal("mercury: unsupported symbol");
-	printf("&%s", v->u.name);
+	fputs("readonly data ", stdout);
+	symbol(v);
+	fputs(" = align 1 { ", stdout);
+	bytes(name, strlen(name) + 1);
+	puts(" }");
 }
 
 static void
 operand(struct value *v)
 {
-	switch (v->kind) {
+	switch (v->kind & 0xf) {
+	case VALUE_GLOBAL: symbol(v); break;
 	case VALUE_TEMP: printf("%%v%u", v->id); break;
 	case VALUE_INTCONST: printf("%lld", (long long)v->u.i); break;
 	case VALUE_FLTCONST: printf("f32:%.9g", (double)(float)v->u.f); break;
 	case VALUE_DBLCONST: printf("f64:%.17g", v->u.f); break;
-	default: fatal("mercury: symbol addresses are unsupported");
+	default: fatal("mercury: invalid operand");
 	}
 }
 
@@ -180,6 +263,8 @@ emitfunc(struct func *f, bool global)
 		fatal("mercury: variadic functions are unsupported");
 	if (f->end->jump.kind == JUMP_NONE)
 		funcret(f, !strcmp(f->name, "main") && f->type->base == &typeint ? mkintconst(0) : NULL);
+	if (global)
+		fputs("export ", stdout);
 	fputs("func ", stdout);
 	symbol(f->decl->value);
 	putchar('(');

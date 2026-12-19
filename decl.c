@@ -1177,7 +1177,7 @@ stringdecl(struct expr *expr)
 	assert(expr->kind == EXPRSTRING);
 	mapkey(&key, expr->u.string.data, expr->u.string.size);
 	if (mapput(&strings, &key, &i)) {
-		d = mkdecl("string", DECLOBJECT, expr->type, QUALNONE, LINKNONE);
+		d = mkdecl("string", DECLOBJECT, expr->type, QUALCONST, LINKNONE);
 		d->value = mkglobal(d);
 		emitdata(d, mkinit(0, expr->type->size, (struct bitfield){0}, expr));
 		strings.vals[i].p = d;
